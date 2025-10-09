@@ -1,0 +1,12 @@
+-- CreateTable
+CREATE TABLE "WaterQuality" (
+    "id" SERIAL NOT NULL,
+    "ph" DOUBLE PRECISION NOT NULL,
+    "turbidity" DOUBLE PRECISION NOT NULL,
+    "tds" DOUBLE PRECISION NOT NULL,
+    "temperature" DOUBLE PRECISION NOT NULL,
+    "do" DOUBLE PRECISION NOT NULL,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "WaterQuality_pkey" PRIMARY KEY ("id")
+);
