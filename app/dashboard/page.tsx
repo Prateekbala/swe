@@ -1,32 +1,26 @@
-"use client";
+'use client';
 
-import { useEffect, useState } from 'react';
-import { Line } from 'react-chartjs-2';
+import React, { useEffect, useState } from 'react';
+import { useUser, UserButton } from '@clerk/nextjs';
+import { MetricCard } from '@/components/MetricCard';
+import { WQIGauge } from '@/components/WQIGauge';
+import { AlertsPanel } from '@/components/AlertsPanel';
+import { PredictionPanel } from '@/components/PredictionPanel';
+import { HistoricalChart } from '@/components/HistoricalChart';
 import {
-  Chart as ChartJS,
-  CategoryScale,
-  LinearScale,
-  PointElement,
-  LineElement,
-  Title,
-  Tooltip,
-  Legend,
-} from 'chart.js';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { Button } from '@/components/ui/button';
+  calculateWQI,
+  getWQC,
+  checkAlerts,
+  generatePredictions,
+  getParameterStatus,
+  type WaterQualityData,
+  type Alert,
+  type PredictionData
+} from '@/lib/waterQualityCalculations';
+import { Droplets, Wind, ThermometerSun, Activity, Gauge, Zap, Beaker, Leaf, CloudRain, Gem, Waves, Bug, User } from 'lucide-react';
+import { Card } from '@/components/ui/card';
 
-ChartJS.register(
-  CategoryScale,
-  LinearScale,
-  PointElement,
-  LineElement,
-  Title,
-  Tooltip,
-  Legend
-);
-
-interface WaterQualityData {
+interface WaterQualityReading {
   id: number;
   location: string;
   ph: number;
@@ -34,411 +28,424 @@ interface WaterQualityData {
   tds: number;
   temperature: number;
   do: number;
+  bod?: number;
+  cod?: number;
+  nitrates?: number;
+  chlorides?: number;
+  hardness?: number;
+  alkalinity?: number;
+  ec?: number;
+  totalColiform?: number;
+  fecalColiform?: number;
+  wqi?: number;
   createdAt: string;
 }
 
+interface DashboardData {
+  latest: WaterQualityReading | null;
+  historical: WaterQualityReading[];
+}
+
 export default function Dashboard() {
-  const [data, setData] = useState<WaterQualityData[]>([]);
-  const [filteredData, setFilteredData] = useState<WaterQualityData[]>([]);
-  const [locations, setLocations] = useState<string[]>([]);
-  const [selectedLocation, setSelectedLocation] = useState<string | null>(null);
+  const { user, isLoaded } = useUser();
+  const [data, setData] = useState<DashboardData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
 
-  // Standard water quality thresholds
-  const thresholds = {
-    ph: { min: 6.5, max: 8.5 }, // WHO standards
-    turbidity: { max: 1.0 }, // NTU - WHO standards
-    tds: { max: 500 }, // mg/L - WHO standards
-    temperature: { min: 15, max: 25 }, // °C - optimal range
-    do: { min: 6.0 } // mg/L - minimum for aquatic life
-  };
-
-  // Function to check if value is within safe range
-  const isValueSafe = (parameter: string, value: number): boolean => {
-    switch (parameter) {
-      case 'ph':
-        return value >= thresholds.ph.min && value <= thresholds.ph.max;
-      case 'turbidity':
-        return value <= thresholds.turbidity.max;
-      case 'tds':
-        return value <= thresholds.tds.max;
-      case 'temperature':
-        return value >= thresholds.temperature.min && value <= thresholds.temperature.max;
-      case 'do':
-        return value >= thresholds.do.min;
-      default:
-        return true;
+  const fetchDashboardData = async () => {
+    try {
+      const response = await fetch('/api/dashboard');
+      const result = await response.json();
+      
+      if (result.success) {
+        setData(result.data);
+        setLastUpdated(new Date());
+        setError(null);
+      } else {
+        setError(result.error || 'Failed to fetch data');
+      }
+    } catch (err) {
+      setError('Network error: Unable to fetch data');
+      console.error('Error fetching dashboard data:', err);
+    } finally {
+      setLoading(false);
     }
   };
 
-  // Function to get color based on safety
-  const getStatusColor = (parameter: string, value: number): string => {
-    return isValueSafe(parameter, value) ? '#22C55E' : '#EF4444'; // green : red
-  };
-
   useEffect(() => {
-    const fetchData = async () => {
-      const res = await fetch('/api/water-quality');
-      const json = await res.json();
-      setData(json);
-      setFilteredData(json);
-      const uniqueLocations = Array.from(new Set(json.map((d: WaterQualityData) => d.location)));
-      setLocations(uniqueLocations as string[]);
-    };
-    fetchData();
+    fetchDashboardData();
+    
+    // Auto-refresh every 30 seconds
+    const interval = setInterval(fetchDashboardData, 30000);
+    
+    return () => clearInterval(interval);
   }, []);
 
-  useEffect(() => {
-    if (selectedLocation) {
-      setFilteredData(data.filter((d) => d.location === selectedLocation));
-    } else {
-      setFilteredData(data);
-    }
-  }, [selectedLocation, data]);
+  if (!isLoaded || loading) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-green-50 flex items-center justify-center">
+        <div className="text-center">
+          <div className="inline-block animate-spin rounded-full h-16 w-16 border-b-4 border-blue-600 mb-4"></div>
+          <p className="text-gray-600 text-lg font-medium">Loading dashboard...</p>
+        </div>
+      </div>
+    );
+  }
 
-  const phChartData = {
-    labels: filteredData.map((d) => new Date(d.createdAt).toLocaleDateString()),
-    datasets: [
-      {
-        label: 'pH Level',
-        data: filteredData.map((d) => d.ph),
-        borderColor: filteredData.map((d) => getStatusColor('ph', d.ph)),
-        backgroundColor: filteredData.map((d) => getStatusColor('ph', d.ph) + '20'),
-        pointBackgroundColor: filteredData.map((d) => getStatusColor('ph', d.ph)),
-        fill: false,
-        tension: 0.4,
-      },
-    ],
+  if (error || !data || !data.latest) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-green-50 flex items-center justify-center">
+        <Card className="p-8 max-w-md">
+          <div className="text-center">
+            <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-red-100 mb-4">
+              <svg className="w-8 h-8 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </div>
+            <h2 className="text-xl font-bold text-gray-900 mb-2">No Data Available</h2>
+            <p className="text-gray-600 mb-4">{error || 'No water quality readings found in the database.'}</p>
+            <button
+              onClick={fetchDashboardData}
+              className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
+            >
+              Retry
+            </button>
+          </div>
+        </Card>
+      </div>
+    );
+  }
+
+  const currentData: WaterQualityData = {
+    ph: data.latest.ph,
+    turbidity: data.latest.turbidity,
+    tds: data.latest.tds,
+    temperature: data.latest.temperature,
+    do: data.latest.do,
+    bod: data.latest.bod,
+    cod: data.latest.cod,
+    nitrates: data.latest.nitrates,
+    chlorides: data.latest.chlorides,
+    hardness: data.latest.hardness,
+    alkalinity: data.latest.alkalinity,
+    ec: data.latest.ec,
+    totalColiform: data.latest.totalColiform,
+    fecalColiform: data.latest.fecalColiform
   };
 
-  const turbidityChartData = {
-    labels: filteredData.map((d) => new Date(d.createdAt).toLocaleDateString()),
-    datasets: [
-      {
-        label: 'Turbidity (NTU)',
-        data: filteredData.map((d) => d.turbidity),
-        borderColor: filteredData.map((d) => getStatusColor('turbidity', d.turbidity)),
-        backgroundColor: filteredData.map((d) => getStatusColor('turbidity', d.turbidity) + '20'),
-        pointBackgroundColor: filteredData.map((d) => getStatusColor('turbidity', d.turbidity)),
-        fill: false,
-        tension: 0.4,
-      },
-    ],
-  };
+  const wqi = calculateWQI(currentData);
+  const wqc = getWQC(wqi);
+  const alerts = checkAlerts(currentData);
+  
+  const historicalDataForPredictions = data.historical.map(reading => ({
+    ph: reading.ph,
+    turbidity: reading.turbidity,
+    tds: reading.tds,
+    temperature: reading.temperature,
+    do: reading.do
+  }));
+  
+  const predictions = generatePredictions(historicalDataForPredictions);
 
-  const temperatureChartData = {
-    labels: filteredData.map((d) => new Date(d.createdAt).toLocaleDateString()),
-    datasets: [
-      {
-        label: 'Temperature (°C)',
-        data: filteredData.map((d) => d.temperature),
-        borderColor: filteredData.map((d) => getStatusColor('temperature', d.temperature)),
-        backgroundColor: filteredData.map((d) => getStatusColor('temperature', d.temperature) + '20'),
-        pointBackgroundColor: filteredData.map((d) => getStatusColor('temperature', d.temperature)),
-        fill: false,
-        tension: 0.4,
-      },
-    ],
-  };
+  const chartData = data.historical.map(reading => ({
+    timestamp: new Date(reading.createdAt).toLocaleString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    }),
+    ph: reading.ph,
+    turbidity: reading.turbidity,
+    temperature: reading.temperature,
+    do: reading.do,
+    tds: reading.tds
+  }));
 
-  const doChartData = {
-    labels: filteredData.map((d) => new Date(d.createdAt).toLocaleDateString()),
-    datasets: [
-      {
-        label: 'Dissolved Oxygen (mg/L)',
-        data: filteredData.map((d) => d.do),
-        borderColor: filteredData.map((d) => getStatusColor('do', d.do)),
-        backgroundColor: filteredData.map((d) => getStatusColor('do', d.do) + '20'),
-        pointBackgroundColor: filteredData.map((d) => getStatusColor('do', d.do)),
-        fill: false,
-        tension: 0.4,
-      },
-    ],
-  };
-
-  const avgTds = filteredData.length > 0 ? (filteredData.reduce((acc, d) => acc + d.tds, 0) / filteredData.length).toFixed(2) : 0;
-  const avgTemp = filteredData.length > 0 ? (filteredData.reduce((acc, d) => acc + d.temperature, 0) / filteredData.length).toFixed(2) : 0;
-  const avgDo = filteredData.length > 0 ? (filteredData.reduce((acc, d) => acc + d.do, 0) / filteredData.length).toFixed(2) : 0;
-  const avgPh = filteredData.length > 0 ? (filteredData.reduce((acc, d) => acc + d.ph, 0) / filteredData.length).toFixed(2) : 0;
-  const avgTurbidity = filteredData.length > 0 ? (filteredData.reduce((acc, d) => acc + d.turbidity, 0) / filteredData.length).toFixed(2) : 0;
-  const totalReadings = filteredData.length;
-
-  // Calculate overall status for each parameter
-  const phStatus = isValueSafe('ph', typeof avgPh === 'string' ? parseFloat(avgPh) : avgPh);
-  const turbidityStatus = isValueSafe('turbidity', typeof avgTurbidity === 'string' ? parseFloat(avgTurbidity) : avgTurbidity);
-  const tdsStatus = isValueSafe('tds', typeof avgTds === 'string' ? parseFloat(avgTds) : avgTds);
-  const temperatureStatus = isValueSafe('temperature', typeof avgTemp === 'string' ? parseFloat(avgTemp) : avgTemp);
-  const doStatus = isValueSafe('do', typeof avgDo === 'string' ? parseFloat(avgDo) : avgDo);
+  const phStatus = getParameterStatus('ph', currentData.ph);
+  const doStatus = getParameterStatus('do', currentData.do);
+  const turbidityStatus = getParameterStatus('turbidity', currentData.turbidity);
+  const temperatureStatus = getParameterStatus('temperature', currentData.temperature);
+  const tdsStatus = getParameterStatus('tds', currentData.tds);
+  
+  // New parameter statuses
+  const bodStatus = currentData.bod !== undefined ? getParameterStatus('bod', currentData.bod) : null;
+  const codStatus = currentData.cod !== undefined ? getParameterStatus('cod', currentData.cod) : null;
+  const nitratesStatus = currentData.nitrates !== undefined ? getParameterStatus('nitrates', currentData.nitrates) : null;
+  const chloridesStatus = currentData.chlorides !== undefined ? getParameterStatus('chlorides', currentData.chlorides) : null;
+  const hardnessStatus = currentData.hardness !== undefined ? getParameterStatus('hardness', currentData.hardness) : null;
+  const alkalinityStatus = currentData.alkalinity !== undefined ? getParameterStatus('alkalinity', currentData.alkalinity) : null;
+  const ecStatus = currentData.ec !== undefined ? getParameterStatus('ec', currentData.ec) : null;
+  const totalColiformStatus = currentData.totalColiform !== undefined ? getParameterStatus('totalColiform', currentData.totalColiform) : null;
+  const fecalColiformStatus = currentData.fecalColiform !== undefined ? getParameterStatus('fecalColiform', currentData.fecalColiform) : null;
 
   return (
-    <div className="bg-white text-black min-h-screen">
-      <header className="p-6 border-b border-gray-300 bg-black text-white">
-        <div className="flex justify-between items-center">
-          <div>
-            <h1 className="text-4xl font-bold text-white">
-              💧 AquaMonitor Dashboard
-            </h1>
-            <p className="text-gray-300 mt-2">Real-time water quality monitoring with safety indicators</p>
-          </div>
-          <div className="flex items-center gap-4">
-            <span className="text-gray-300">Filter by location:</span>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="outline" className="bg-white text-black hover:bg-gray-100 border-gray-300">
-                  📍 {selectedLocation || 'All Locations'}
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent className="bg-white text-black border-gray-300">
-                <DropdownMenuItem onSelect={() => setSelectedLocation(null)} className="hover:bg-gray-100">
-                  🌍 All Locations
-                </DropdownMenuItem>
-                {locations.map((location) => (
-                  <DropdownMenuItem key={location} onSelect={() => setSelectedLocation(location)} className="hover:bg-gray-100">
-                    📍 {location}
-                  </DropdownMenuItem>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
+    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-cyan-50">
+      {/* Header */}
+      <header className="bg-white/80 backdrop-blur-md border-b border-gray-200/50 shadow-lg sticky top-0 z-50">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-4">
+              <div className="p-2.5 bg-gradient-to-br from-blue-600 to-cyan-600 rounded-xl shadow-lg">
+                <Droplets className="w-7 h-7 text-white" />
+              </div>
+              <div>
+                <h1 className="text-2xl font-bold bg-gradient-to-r from-blue-900 to-cyan-700 bg-clip-text text-transparent">
+                  Water Quality Monitoring
+                </h1>
+                <div className="flex items-center gap-2 mt-1">
+                  <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></div>
+                  <p className="text-sm text-gray-600 font-medium">
+                    {data.latest.location}
+                  </p>
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-6">
+              <div className="text-right hidden md:block">
+                <div className="text-xs text-gray-500 uppercase tracking-wide font-semibold">Last Updated</div>
+                <div className="text-sm font-semibold text-gray-900 mt-0.5">
+                  {lastUpdated.toLocaleString('en-US', { 
+                    month: 'short', 
+                    day: 'numeric', 
+                    hour: '2-digit', 
+                    minute: '2-digit' 
+                  })}
+                </div>
+                <button
+                  onClick={fetchDashboardData}
+                  className="mt-2 px-3 py-1.5 text-xs font-semibold bg-gradient-to-r from-blue-600 to-cyan-600 text-white rounded-lg hover:from-blue-700 hover:to-cyan-700 transition-all duration-200 shadow-md hover:shadow-lg"
+                >
+                  Refresh Data
+                </button>
+              </div>
+              
+              {/* User Menu with Clerk UserButton */}
+              <div className="flex items-center gap-3 pl-6 border-l border-gray-200">
+                <span className="text-sm text-gray-700 font-medium hidden lg:inline">
+                  {user?.firstName || user?.emailAddresses[0]?.emailAddress?.split('@')[0] || "User"}
+                </span>
+                <UserButton 
+                  appearance={{
+                    elements: {
+                      avatarBox: "w-10 h-10 shadow-md",
+                      userButtonPopoverCard: "shadow-xl",
+                    }
+                  }}
+                  userProfileMode="navigation"
+                  userProfileUrl="/user-profile"
+                />
+              </div>
+            </div>
           </div>
         </div>
       </header>
-      <main className="p-6 space-y-6">
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-6">
-          <Card className="bg-gray-100 border-gray-300">
-            <CardHeader className="pb-2">
-              <CardTitle className="text-gray-700 text-sm">Total Readings</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <p className="text-3xl font-bold text-black">{totalReadings}</p>
-            </CardContent>
-          </Card>
-          <Card className={`border-2 ${phStatus ? 'bg-green-50 border-green-500' : 'bg-red-50 border-red-500'}`}>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-gray-700 text-sm flex items-center gap-2">
-                Avg. pH
-                <span className={`w-3 h-3 rounded-full ${phStatus ? 'bg-green-500' : 'bg-red-500'}`}></span>
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <p className={`text-3xl font-bold ${phStatus ? 'text-green-700' : 'text-red-700'}`}>{avgPh}</p>
-              <p className="text-xs text-gray-500 mt-1">Safe: 6.5-8.5</p>
-            </CardContent>
-          </Card>
-          <Card className={`border-2 ${turbidityStatus ? 'bg-green-50 border-green-500' : 'bg-red-50 border-red-500'}`}>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-gray-700 text-sm flex items-center gap-2">
-                Avg. Turbidity
-                <span className={`w-3 h-3 rounded-full ${turbidityStatus ? 'bg-green-500' : 'bg-red-500'}`}></span>
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <p className={`text-3xl font-bold ${turbidityStatus ? 'text-green-700' : 'text-red-700'}`}>{avgTurbidity}</p>
-              <p className="text-xs text-gray-500 mt-1">Safe: ≤1.0 NTU</p>
-            </CardContent>
-          </Card>
-          <Card className={`border-2 ${tdsStatus ? 'bg-green-50 border-green-500' : 'bg-red-50 border-red-500'}`}>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-gray-700 text-sm flex items-center gap-2">
-                Avg. TDS
-                <span className={`w-3 h-3 rounded-full ${tdsStatus ? 'bg-green-500' : 'bg-red-500'}`}></span>
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <p className={`text-3xl font-bold ${tdsStatus ? 'text-green-700' : 'text-red-700'}`}>{avgTds}</p>
-              <p className="text-xs text-gray-500 mt-1">Safe: ≤500 mg/L</p>
-            </CardContent>
-          </Card>
-          <Card className={`border-2 ${temperatureStatus ? 'bg-green-50 border-green-500' : 'bg-red-50 border-red-500'}`}>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-gray-700 text-sm flex items-center gap-2">
-                Avg. Temp
-                <span className={`w-3 h-3 rounded-full ${temperatureStatus ? 'bg-green-500' : 'bg-red-500'}`}></span>
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <p className={`text-3xl font-bold ${temperatureStatus ? 'text-green-700' : 'text-red-700'}`}>{avgTemp}°C</p>
-              <p className="text-xs text-gray-500 mt-1">Safe: 15-25°C</p>
-            </CardContent>
-          </Card>
-          <Card className={`border-2 ${doStatus ? 'bg-green-50 border-green-500' : 'bg-red-50 border-red-500'}`}>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-gray-700 text-sm flex items-center gap-2">
-                Avg. DO
-                <span className={`w-3 h-3 rounded-full ${doStatus ? 'bg-green-500' : 'bg-red-500'}`}></span>
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <p className={`text-3xl font-bold ${doStatus ? 'text-green-700' : 'text-red-700'}`}>{avgDo}</p>
-              <p className="text-xs text-gray-500 mt-1">Safe: ≥6.0 mg/L</p>
-            </CardContent>
-          </Card>
-        </div>
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-4">
-          <Card className="bg-gray-50 border-gray-300">
-            <CardHeader>
-              <CardTitle className="text-black">pH Levels</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <Line data={phChartData} options={{
-                responsive: true,
-                plugins: {
-                  legend: {
-                    labels: {
-                      color: 'black'
-                    }
-                  }
-                },
-                scales: {
-                  x: {
-                    ticks: {
-                      color: 'black'
-                    }
-                  },
-                  y: {
-                    ticks: {
-                      color: 'black'
-                    }
-                  }
-                }
-              }} />
-            </CardContent>
-          </Card>
-          <Card className="bg-gray-50 border-gray-300">
-            <CardHeader>
-              <CardTitle className="text-black">Turbidity Levels</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <Line data={turbidityChartData} options={{
-                responsive: true,
-                plugins: {
-                  legend: {
-                    labels: {
-                      color: 'black'
-                    }
-                  }
-                },
-                scales: {
-                  x: {
-                    ticks: {
-                      color: 'black'
-                    }
-                  },
-                  y: {
-                    ticks: {
-                      color: 'black'
-                    }
-                  }
-                }
-              }} />
-            </CardContent>
-          </Card>
-          <Card className="bg-gray-50 border-gray-300">
-            <CardHeader>
-              <CardTitle className="text-black">Temperature</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <Line data={temperatureChartData} options={{
-                responsive: true,
-                plugins: {
-                  legend: {
-                    labels: {
-                      color: 'black'
-                    }
-                  }
-                },
-                scales: {
-                  x: {
-                    ticks: {
-                      color: 'black'
-                    }
-                  },
-                  y: {
-                    ticks: {
-                      color: 'black'
-                    }
-                  }
-                }
-              }} />
-            </CardContent>
-          </Card>
-          <Card className="bg-gray-50 border-gray-300">
-            <CardHeader>
-              <CardTitle className="text-black">Dissolved Oxygen</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <Line data={doChartData} options={{
-                responsive: true,
-                plugins: {
-                  legend: {
-                    labels: {
-                      color: 'black'
-                    }
-                  }
-                },
-                scales: {
-                  x: {
-                    ticks: {
-                      color: 'black'
-                    }
-                  },
-                  y: {
-                    ticks: {
-                      color: 'black'
-                    }
-                  }
-                }
-              }} />
-            </CardContent>
-          </Card>
-        </div>
-        <Card className="bg-gray-50 border-gray-300">
-          <CardHeader>
-            <CardTitle className="text-black">Water Quality Data Table</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left">
-                <thead>
-                  <tr className="border-b border-gray-400">
-                    <th className="p-2 text-gray-700 font-semibold">Location</th>
-                    <th className="p-2 text-gray-700 font-semibold">pH</th>
-                    <th className="p-2 text-gray-700 font-semibold">Turbidity</th>
-                    <th className="p-2 text-gray-700 font-semibold">TDS</th>
-                    <th className="p-2 text-gray-700 font-semibold">Temp</th>
-                    <th className="p-2 text-gray-700 font-semibold">DO</th>
-                    <th className="p-2 text-gray-700 font-semibold">Date</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredData.slice(0, 10).map((d) => (
-                    <tr key={d.id} className="border-b border-gray-300 hover:bg-gray-100 transition-colors">
-                      <td className="p-2 text-black font-medium">{d.location}</td>
-                      <td className={`p-2 font-medium ${isValueSafe('ph', d.ph) ? 'text-green-600' : 'text-red-600'}`}>
-                        {d.ph}
-                      </td>
-                      <td className={`p-2 font-medium ${isValueSafe('turbidity', d.turbidity) ? 'text-green-600' : 'text-red-600'}`}>
-                        {d.turbidity}
-                      </td>
-                      <td className={`p-2 font-medium ${isValueSafe('tds', d.tds) ? 'text-green-600' : 'text-red-600'}`}>
-                        {d.tds}
-                      </td>
-                      <td className={`p-2 font-medium ${isValueSafe('temperature', d.temperature) ? 'text-green-600' : 'text-red-600'}`}>
-                        {d.temperature}°C
-                      </td>
-                      <td className={`p-2 font-medium ${isValueSafe('do', d.do) ? 'text-green-600' : 'text-red-600'}`}>
-                        {d.do}
-                      </td>
-                      <td className="p-2 text-gray-600">{new Date(d.createdAt).toLocaleDateString()}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {filteredData.length > 10 && (
-                <p className="text-gray-600 text-sm mt-2">Showing first 10 entries of {filteredData.length} total</p>
+
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+        {/* Key Metrics Cards */}
+        <section>
+          <div className="flex items-center justify-between mb-6">
+            <div>
+              <h2 className="text-2xl font-bold text-gray-900">Real-Time Sensor Readings</h2>
+              <p className="text-sm text-gray-600 mt-1">Live data from monitoring sensors</p>
+            </div>
+            <div className="px-3 py-1.5 bg-green-100 text-green-700 text-xs font-semibold rounded-full flex items-center gap-2">
+              <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></div>
+              LIVE
+            </div>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
+            <MetricCard
+              title="pH Level"
+              value={currentData.ph}
+              unit="pH"
+              status={phStatus.status as any}
+              statusColor={phStatus.color}
+              icon={<Activity className="w-5 h-5" />}
+            />
+            <MetricCard
+              title="Dissolved Oxygen"
+              value={currentData.do}
+              unit="mg/L"
+              status={doStatus.status as any}
+              statusColor={doStatus.color}
+              icon={<Wind className="w-5 h-5" />}
+            />
+            <MetricCard
+              title="Turbidity"
+              value={currentData.turbidity}
+              unit="NTU"
+              status={turbidityStatus.status as any}
+              statusColor={turbidityStatus.color}
+              icon={<Droplets className="w-5 h-5" />}
+            />
+            <MetricCard
+              title="Temperature"
+              value={currentData.temperature}
+              unit="°C"
+              status={temperatureStatus.status as any}
+              statusColor={temperatureStatus.color}
+              icon={<ThermometerSun className="w-5 h-5" />}
+            />
+            <MetricCard
+              title="TDS"
+              value={currentData.tds}
+              unit="mg/L"
+              status={tdsStatus.status as any}
+              statusColor={tdsStatus.color}
+              icon={<Gauge className="w-5 h-5" />}
+            />
+          </div>
+        </section>
+
+        {/* Extended Water Quality Parameters */}
+        {(currentData.bod !== undefined || currentData.cod !== undefined || currentData.nitrates !== undefined) && (
+          <section>
+            <div className="mb-6">
+              <h2 className="text-2xl font-bold text-gray-900">Extended Water Quality Parameters</h2>
+              <p className="text-sm text-gray-600 mt-1">Comprehensive chemical and biological analysis</p>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+              {currentData.bod !== undefined && bodStatus && (
+                <MetricCard
+                  title="BOD"
+                  value={currentData.bod}
+                  unit="mg/L"
+                  status={bodStatus.status as any}
+                  statusColor={bodStatus.color}
+                  icon={<Beaker className="w-5 h-5" />}
+                />
+              )}
+              {currentData.cod !== undefined && codStatus && (
+                <MetricCard
+                  title="COD"
+                  value={currentData.cod}
+                  unit="mg/L"
+                  status={codStatus.status as any}
+                  statusColor={codStatus.color}
+                  icon={<Beaker className="w-5 h-5" />}
+                />
+              )}
+              {currentData.nitrates !== undefined && nitratesStatus && (
+                <MetricCard
+                  title="Nitrates"
+                  value={currentData.nitrates}
+                  unit="mg/L"
+                  status={nitratesStatus.status as any}
+                  statusColor={nitratesStatus.color}
+                  icon={<Leaf className="w-5 h-5" />}
+                />
+              )}
+              {currentData.chlorides !== undefined && chloridesStatus && (
+                <MetricCard
+                  title="Chlorides"
+                  value={currentData.chlorides}
+                  unit="mg/L"
+                  status={chloridesStatus.status as any}
+                  statusColor={chloridesStatus.color}
+                  icon={<CloudRain className="w-5 h-5" />}
+                />
+              )}
+              {currentData.hardness !== undefined && hardnessStatus && (
+                <MetricCard
+                  title="Hardness"
+                  value={currentData.hardness}
+                  unit="mg/L"
+                  status={hardnessStatus.status as any}
+                  statusColor={hardnessStatus.color}
+                  icon={<Gem className="w-5 h-5" />}
+                />
+              )}
+              {currentData.alkalinity !== undefined && alkalinityStatus && (
+                <MetricCard
+                  title="Alkalinity"
+                  value={currentData.alkalinity}
+                  unit="mg/L"
+                  status={alkalinityStatus.status as any}
+                  statusColor={alkalinityStatus.color}
+                  icon={<Waves className="w-5 h-5" />}
+                />
+              )}
+              {currentData.ec !== undefined && ecStatus && (
+                <MetricCard
+                  title="Conductivity"
+                  value={currentData.ec}
+                  unit="µS/cm"
+                  status={ecStatus.status as any}
+                  statusColor={ecStatus.color}
+                  icon={<Zap className="w-5 h-5" />}
+                />
+              )}
+              {currentData.totalColiform !== undefined && totalColiformStatus && (
+                <MetricCard
+                  title="Total Coliform"
+                  value={currentData.totalColiform}
+                  unit="MPN/100ml"
+                  status={totalColiformStatus.status as any}
+                  statusColor={totalColiformStatus.color}
+                  icon={<Bug className="w-5 h-5" />}
+                />
+              )}
+              {currentData.fecalColiform !== undefined && fecalColiformStatus && (
+                <MetricCard
+                  title="Fecal Coliform"
+                  value={currentData.fecalColiform}
+                  unit="MPN/100ml"
+                  status={fecalColiformStatus.status as any}
+                  statusColor={fecalColiformStatus.color}
+                  icon={<Bug className="w-5 h-5" />}
+                />
               )}
             </div>
-          </CardContent>
-        </Card>
+          </section>
+        )}
+
+        {/* WQI Gauge and Alerts */}
+        <section>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <WQIGauge
+              wqi={wqi}
+              classification={wqc.classification}
+              color={wqc.color}
+            />
+            <AlertsPanel alerts={alerts} />
+          </div>
+        </section>
+
+        {/* Historical Chart */}
+        <section>
+          <HistoricalChart data={chartData} />
+        </section>
+
+        {/* Predictions */}
+        <section>
+          <PredictionPanel predictions={predictions} />
+        </section>
       </main>
+
+      {/* Footer */}
+      <footer className="bg-gradient-to-br from-gray-900 to-gray-800 border-t border-gray-700 mt-16">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          <div className="flex flex-col md:flex-row items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div className="p-2 bg-gradient-to-br from-blue-600 to-cyan-600 rounded-lg">
+                <Droplets className="w-5 h-5 text-white" />
+              </div>
+              <div className="text-left">
+                <p className="text-white font-semibold">Water Quality Monitoring System</p>
+                <p className="text-gray-400 text-xs">© 2025 All Rights Reserved</p>
+              </div>
+            </div>
+            <div className="text-center md:text-right">
+              <div className="flex items-center gap-2 text-gray-300 text-sm">
+                <div className="w-2 h-2 bg-green-500 rounded-full animate-pulse"></div>
+                <span>Auto-refresh enabled • Updates every 30 seconds</span>
+              </div>
+              <p className="text-gray-500 text-xs mt-1">Real-time environmental monitoring</p>
+            </div>
+          </div>
+        </div>
+      </footer>
     </div>
   );
 }

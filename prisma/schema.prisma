@@ -9,17 +9,36 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 model WaterQuality {
-  id          Int      @id @default(autoincrement())
-  location    String
-  ph          Float
-  turbidity   Float
-  tds         Float
-  temperature Float
-  do          Float
-  createdAt   DateTime @default(now())
+  id               Int      @id @default(autoincrement())
+  location         String
+
+  // Existing fields
+  ph               Float
+  turbidity        Float
+  tds              Float
+  temperature      Float
+  do               Float     // Dissolved Oxygen
+
+  // New fields
+  bod              Float?    // Biochemical Oxygen Demand
+  cod              Float?    // Chemical Oxygen Demand
+  nitrates         Float?    // NO3 concentration
+  chlorides        Float?    // Cl- concentration
+  hardness         Float?    // Total Hardness
+  alkalinity       Float?    // Alkalinity
+  ec               Float?    // Electrical Conductivity
+  totalColiform    Float?    // Total Coliform Count
+  fecalColiform    Float?    // Fecal Coliform Count
+
+  // Automatically store final WQI (optional but useful)
+  wqi              Float?    // Water Quality Index
+
+  createdAt        DateTime @default(now())
 }
+
